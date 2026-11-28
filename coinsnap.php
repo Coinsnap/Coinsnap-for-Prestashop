@@ -25,6 +25,7 @@ require_once(dirname(__FILE__) . '/classes/CoinsnapInvoiceDecision.php');
 require_once(dirname(__FILE__) . '/classes/CoinsnapInvoiceStore.php');
 require_once(dirname(__FILE__) . '/classes/CoinsnapBtcpayKey.php');
 require_once(dirname(__FILE__) . '/classes/CoinsnapInvoiceData.php');
+require_once(dirname(__FILE__) . '/classes/CoinsnapApiReason.php');
 if (!defined('COINSNAP_SERVER_PATH')) {
     define('COINSNAP_SERVER_PATH', 'stores');
 }
@@ -443,6 +444,8 @@ class Coinsnap extends PaymentModule
             $coinsnap_name = Tools::getValue('coinsnap_name');
             $saveOpt = false;
             $errorMessage = '';
+            // What the payment server said when it refused; shown after the message, never translated.
+            $apiReason = '';
 
             $_provider = (Tools::getValue('coinsnap_provider') === 'btcpay') ? 'btcpay' : 'coinsnap';
             $api_url = ($_provider === 'btcpay') ? Tools::getValue('btcpay_server_url') : 'https://app.coinsnap.io';
@@ -506,11 +509,14 @@ class Coinsnap extends PaymentModule
                     $webhookExists = $this->webhookExists($api_url, $api_key, $store_id);
                 } catch (\Throwable $e) {
                     // An API error is not "no webhook": registering now would replace a working secret.
+                    PrestaShopLogger::addLog('Coinsnap: webhooks could not be checked (' . CoinsnapApiReason::forLog($e) . ')', 3);
                     $errorMessage = "$_provider: the server at $api_url could not be reached. Please check the Store ID and API key and try again.";
+                    $apiReason = CoinsnapApiReason::forMerchant($e);
                     $saveOpt = false;
                 }
                 if ($saveOpt && !$webhookExists && !$this->registerWebhook($api_url, $api_key, $store_id, $_provider)) {
                     $errorMessage = "$_provider: unable to set the webhook on $api_url. Please check the Store ID and API key.";
+                    $apiReason = $this->webhookRefusal;
                     $saveOpt = false;
                 }
             }
@@ -577,7 +583,7 @@ class Coinsnap extends PaymentModule
                 $html = $this->l('Configuration updated successfully. '.$connectionData);
 
             } else {
-                $warning = $this->l($errorMessage);
+                $warning = $this->l($errorMessage) . $apiReason;
             }
         }
         $states = OrderState::getOrderStates((int) Configuration::get('PS_LANG_DEFAULT'));
@@ -855,7 +861,7 @@ class Coinsnap extends PaymentModule
                     $walletMessage
                 )->getData();
             } catch (\Throwable $e) {
-                PrestaShopLogger::addLog('Coinsnap: invoice creation failed for order ' . (int) $order_id . ' (status ' . (int) $e->getCode() . ')', 3);
+                PrestaShopLogger::addLog('Coinsnap: invoice creation failed for order ' . (int) $order_id . ' (' . CoinsnapApiReason::forLog($e) . ')', 3);
                 $invoiceData = [];
             }
 
@@ -995,8 +1001,12 @@ class Coinsnap extends PaymentModule
         return $isWebhook;
     }
 
+    // Why the payment server refused the last webhook registration, for the settings page; '' when it gave no reason.
+    private $webhookRefusal = '';
+
     public function registerWebhook(string $apiUrl, string $apiKey, string $storeId, string $provider = 'coinsnap')
     {
+        $this->webhookRefusal = '';
         try {
             $whClient = new Webhook($apiUrl, $apiKey);
             $webhook_events = ($provider === 'btcpay') ? self::BTCPAY_WEBHOOK_EVENTS : self::COINSNAP_WEBHOOK_EVENTS;
@@ -1020,7 +1030,8 @@ class Coinsnap extends PaymentModule
             return $webhook;
 
         } catch (\Throwable $e) {
-            PrestaShopLogger::addLog('Coinsnap: webhook could not be registered (status ' . (int) $e->getCode() . ')', 3);
+            PrestaShopLogger::addLog('Coinsnap: webhook could not be registered (' . CoinsnapApiReason::forLog($e) . ')', 3);
+            $this->webhookRefusal = CoinsnapApiReason::forMerchant($e);
             return false;
         }
     }
