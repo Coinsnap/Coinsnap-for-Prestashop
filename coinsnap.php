@@ -25,6 +25,7 @@ require_once(dirname(__FILE__) . '/classes/CoinsnapInvoiceDecision.php');
 require_once(dirname(__FILE__) . '/classes/CoinsnapInvoiceStore.php');
 require_once(dirname(__FILE__) . '/classes/CoinsnapBtcpayKey.php');
 require_once(dirname(__FILE__) . '/classes/CoinsnapInvoiceData.php');
+require_once(dirname(__FILE__) . '/classes/CoinsnapApiReason.php');
 if (!defined('COINSNAP_SERVER_PATH')) {
     define('COINSNAP_SERVER_PATH', 'stores');
 }
@@ -443,6 +444,8 @@ class Coinsnap extends PaymentModule
             $coinsnap_name = Tools::getValue('coinsnap_name');
             $saveOpt = false;
             $errorMessage = '';
+            // What the payment server said when it refused; shown after the message, never translated.
+            $apiReason = '';
 
             $_provider = (Tools::getValue('coinsnap_provider') === 'btcpay') ? 'btcpay' : 'coinsnap';
             $api_url = ($_provider === 'btcpay') ? Tools::getValue('btcpay_server_url') : 'https://app.coinsnap.io';
@@ -506,11 +509,14 @@ class Coinsnap extends PaymentModule
                     $webhookExists = $this->webhookExists($api_url, $api_key, $store_id);
                 } catch (\Throwable $e) {
                     // An API error is not "no webhook": registering now would replace a working secret.
+                    PrestaShopLogger::addLog('Coinsnap: webhooks could not be checked (' . CoinsnapApiReason::forLog($e) . ')', 3);
                     $errorMessage = "$_provider: the server at $api_url could not be reached. Please check the Store ID and API key and try again.";
+                    $apiReason = CoinsnapApiReason::forMerchant($e);
                     $saveOpt = false;
                 }
                 if ($saveOpt && !$webhookExists && !$this->registerWebhook($api_url, $api_key, $store_id, $_provider)) {
                     $errorMessage = "$_provider: unable to set the webhook on $api_url. Please check the Store ID and API key.";
+                    $apiReason = $this->webhookRefusal;
                     $saveOpt = false;
                 }
             }
@@ -577,7 +583,7 @@ class Coinsnap extends PaymentModule
                 $html = $this->l('Configuration updated successfully. '.$connectionData);
 
             } else {
-                $warning = $this->l($errorMessage);
+                $warning = $this->l($errorMessage) . $apiReason;
             }
         }
         $states = OrderState::getOrderStates((int) Configuration::get('PS_LANG_DEFAULT'));
@@ -627,6 +633,9 @@ class Coinsnap extends PaymentModule
         if (!isset($warning) && !self::isAwaitingState((int) $coinsnap_status_processing)) {
             // Older versions defaulted to 3 ("Processing in progress"), which counts as paid.
             $warning = $this->l('The Processing order status counts as paid or shipped, but a processing payment is not confirmed yet. Choose an awaiting-payment status and save. Until then, processing payments leave the order unchanged.');
+        }
+        if (!isset($warning) && (string) $this->store_id !== '' && !self::webhookConnected()) {
+            $warning = $this->l('The webhook is not connected: payments are refused. Save the settings to connect it.');
         }
         if (isset($warning)) {
             $data['coinsnap_warning'] = $warning;
@@ -756,8 +765,23 @@ class Coinsnap extends PaymentModule
         return $this->fetch('module:' . $this->name . '/views/templates/front/order-confirmation.tpl');
     }
 
+    // True when the module holds its webhook and the webhook's secret. Stored setting only, no API call.
+    public static function webhookConnected(): bool
+    {
+        $webhook = json_decode((string) Configuration::get('COINSNAP_WEBHOOK'), true);
+
+        return is_array($webhook) && !empty($webhook['id']) && !empty($webhook['secret']);
+    }
+
     public function getUrl($pay_currency)
     {
+        // Without the webhook the shop is never told about the payment: no order and no invoice are created.
+        if (!self::webhookConnected()) {
+            PrestaShopLogger::addLog('Coinsnap: checkout refused, the webhook is not connected. Save the module settings to connect it.', 3);
+            $checkout_type = Configuration::get('PS_ORDER_PROCESS_TYPE') ? 'order-opc' : 'order';
+
+            return 'index.php?controller=' . $checkout_type . '&step=3&cgv=1&coinsnaperror=' . $this->l('Payment method is not available') . '#coinsnap-anchor';
+        }
 
         $lang = Tools::strtolower($this->context->language->iso_code);
         $cart = $this->context->cart;
@@ -855,7 +879,7 @@ class Coinsnap extends PaymentModule
                     $walletMessage
                 )->getData();
             } catch (\Throwable $e) {
-                PrestaShopLogger::addLog('Coinsnap: invoice creation failed for order ' . (int) $order_id . ' (status ' . (int) $e->getCode() . ')', 3);
+                PrestaShopLogger::addLog('Coinsnap: invoice creation failed for order ' . (int) $order_id . ' (' . CoinsnapApiReason::forLog($e) . ')', 3);
                 $invoiceData = [];
             }
 
@@ -995,8 +1019,12 @@ class Coinsnap extends PaymentModule
         return $isWebhook;
     }
 
+    // Why the payment server refused the last webhook registration, for the settings page; '' when it gave no reason.
+    private $webhookRefusal = '';
+
     public function registerWebhook(string $apiUrl, string $apiKey, string $storeId, string $provider = 'coinsnap')
     {
+        $this->webhookRefusal = '';
         try {
             $whClient = new Webhook($apiUrl, $apiKey);
             $webhook_events = ($provider === 'btcpay') ? self::BTCPAY_WEBHOOK_EVENTS : self::COINSNAP_WEBHOOK_EVENTS;
@@ -1020,7 +1048,8 @@ class Coinsnap extends PaymentModule
             return $webhook;
 
         } catch (\Throwable $e) {
-            PrestaShopLogger::addLog('Coinsnap: webhook could not be registered (status ' . (int) $e->getCode() . ')', 3);
+            PrestaShopLogger::addLog('Coinsnap: webhook could not be registered (' . CoinsnapApiReason::forLog($e) . ')', 3);
+            $this->webhookRefusal = CoinsnapApiReason::forMerchant($e);
             return false;
         }
     }
