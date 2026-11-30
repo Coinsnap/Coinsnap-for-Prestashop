@@ -634,6 +634,9 @@ class Coinsnap extends PaymentModule
             // Older versions defaulted to 3 ("Processing in progress"), which counts as paid.
             $warning = $this->l('The Processing order status counts as paid or shipped, but a processing payment is not confirmed yet. Choose an awaiting-payment status and save. Until then, processing payments leave the order unchanged.');
         }
+        if (!isset($warning) && (string) $this->store_id !== '' && !self::webhookConnected()) {
+            $warning = $this->l('The webhook is not connected: payments are refused. Save the settings to connect it.');
+        }
         if (isset($warning)) {
             $data['coinsnap_warning'] = $warning;
         }
@@ -762,8 +765,23 @@ class Coinsnap extends PaymentModule
         return $this->fetch('module:' . $this->name . '/views/templates/front/order-confirmation.tpl');
     }
 
+    // True when the module holds its webhook and the webhook's secret. Stored setting only, no API call.
+    public static function webhookConnected(): bool
+    {
+        $webhook = json_decode((string) Configuration::get('COINSNAP_WEBHOOK'), true);
+
+        return is_array($webhook) && !empty($webhook['id']) && !empty($webhook['secret']);
+    }
+
     public function getUrl($pay_currency)
     {
+        // Without the webhook the shop is never told about the payment: no order and no invoice are created.
+        if (!self::webhookConnected()) {
+            PrestaShopLogger::addLog('Coinsnap: checkout refused, the webhook is not connected. Save the module settings to connect it.', 3);
+            $checkout_type = Configuration::get('PS_ORDER_PROCESS_TYPE') ? 'order-opc' : 'order';
+
+            return 'index.php?controller=' . $checkout_type . '&step=3&cgv=1&coinsnaperror=' . $this->l('Payment method is not available') . '#coinsnap-anchor';
+        }
 
         $lang = Tools::strtolower($this->context->language->iso_code);
         $cart = $this->context->cart;
