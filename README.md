@@ -25,7 +25,7 @@ Coinsnap is **Bitcoin payment software for merchants** and a brand of **Onlinesh
 
 ## Requirements
 
-The current module release is **1.3.2** and supports:
+The current module release is **1.4.1** and supports:
 
 - **PrestaShop 1.7 through 9.2**
 - **PHP 7.4 or newer**
@@ -147,6 +147,14 @@ Yes. The source code is available in this repository under the MIT License.
 Use the support area in your Coinsnap merchant account or join the official [Coinsnap Telegram channel](https://t.me/coinsnap).
 
 ## Changelog
+
+#### 1.4.1 :: 2026-12-01
+* Fix: A new Coinsnap store (one with no webhook yet) could not be connected: saving the settings showed that the server could not be reached, nothing was saved and the webhook was never registered. The settings are now saved and the webhook is registered.
+* Fix: When the payment server refuses the webhook, the settings page says why (for example: the shop address is not HTTPS, the store has reached its webhook limit) and the reason is written to the PrestaShop log. A refused invoice is logged with its reason as well.
+* Fix: Without a connected webhook no payment is started: the buyer sees "Payment method is not available" and no order is created, instead of paying an invoice the shop would never hear about. The settings page shows a warning in that case; save the settings again to connect the webhook. Shops whose webhook is connected are not affected.
+* Fix: Coinsnap payments no longer need the CoinGecko exchange rate service. Before, no Coinsnap payment could start while that service was down or rate-limited. The rates are now loaded for BTCPay Server only.
+* Fix: The module works on PHP 7.4 again. Before, the shop stopped with a parse error on every page that loaded the module, and BTCPay Server checkout showed "API connection is not established".
+* Update: Invoices now carry the order details (buyer's email and billing address, products, voucher codes, discount, shipping and tax totals, checkout message, link to the order in the back office), so the merchant sees in Coinsnap or BTCPay Server what was bought and by whom. The link to the order is sent once the module's settings page has been opened after the update.
 
 #### 1.4.0
 * Security: The Bitcoin discount is applied only when the customer pays with Coinsnap, as a single-use voucher bound to that customer. Before, every cart save created a public "BitcoinDiscount" voucher valid for a year that anyone could enter, whatever the payment method; the upgrade removes those vouchers.
