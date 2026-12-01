@@ -55,7 +55,7 @@ function orderData($withBuyer = true)
         'reference' => 'XKBKNABJK',
         'orderUrl' => $withBuyer ? 'https://shop.example/admin123/index.php?controller=AdminOrders&id_order=12&vieworder' : '',
         'platformVersion' => '8.2.1',
-        'pluginVersion' => '1.4.0',
+        'pluginVersion' => '1.4.1',
         'language' => 'en',
         'customer' => $withBuyer ? ['firstname' => 'Ada', 'lastname' => 'Lovelace', 'email' => 'ada@example.com'] : [],
         'address' => $withBuyer ? [
@@ -100,7 +100,7 @@ foreach (['coinsnap' => 'https://app.coinsnap.io', 'btcpay' => 'https://btcpay.e
         'orderUrl' => 'https://shop.example/admin123/index.php?controller=AdminOrders&id_order=12&vieworder',
         'platform' => 'prestashop',
         'platformVersion' => '8.2.1',
-        'pluginVersion' => '1.4.0',
+        'pluginVersion' => '1.4.1',
         'customerName' => 'Ada Lovelace',
         'buyerName' => 'Ada Lovelace',
         'buyerEmail' => 'ada@example.com',
